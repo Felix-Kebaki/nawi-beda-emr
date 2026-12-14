@@ -35,9 +35,70 @@ item:
     variable:
       - name: labOrders
         language: application/x-fhir-query
-        expression: "ServiceRequest?encounter={{ %Encounter.id }}&status=active&_count=100&_format=json"
+        expression: "ServiceRequest?encounter={{ %Encounter.id }}&status=active,on-hold&_count=100&_sort=-status,authored,_id&_format=json"
+      - name: labDone
+        language: application/x-fhir-query
+        expression: "Observation?encounter={{ %Encounter.id }}&category=laboratory&_count=100&_format=json"
+      - name: labReport
+        language: application/x-fhir-query
+        expression: "DiagnosticReport?encounter={{ %Encounter.id }}&status=partial,final&_count=1&_format=json"
     item:
+      - linkId: removal-note
+        type: display
+        text: >-
+          To stop a test, choose Cancel or Postpone on that test and give a reason. Removing a
+          test row cancels it when you submit.
       # One block per requested test, created automatically from the lookup above.
+      - linkId: orders-total
+        type: integer
+        text: Active orders
+        hidden: true
+        readOnly: true
+        initialExpression:
+          language: text/fhirpath
+          expression: "%labOrders.entry.count()"
+      - linkId: existing-result
+        type: group
+        text: Earlier results
+        repeats: true
+        hidden: true
+        itemPopulationContext:
+          language: text/fhirpath
+          expression: "%labDone.entry.resource.where(resourceType='Observation')"
+        item:
+          - linkId: existing-result-id
+            type: string
+            text: Result id
+            hidden: true
+            readOnly: true
+            initialExpression:
+              language: text/fhirpath
+              expression: "id"
+      - linkId: order-snapshot
+        type: group
+        text: Orders when the form opened
+        repeats: true
+        hidden: true
+        itemPopulationContext:
+          language: text/fhirpath
+          expression: "%labOrders.entry.resource.where(resourceType='ServiceRequest')"
+        item:
+          - linkId: snapshot-order-id
+            type: string
+            text: Order id
+            hidden: true
+            readOnly: true
+            initialExpression:
+              language: text/fhirpath
+              expression: "id"
+          - linkId: snapshot-order-name
+            type: string
+            text: Order name
+            hidden: true
+            readOnly: true
+            initialExpression:
+              language: text/fhirpath
+              expression: "code.coding.first().display"
       - linkId: result
         type: group
         text: Test
@@ -61,10 +122,24 @@ item:
             initialExpression:
               language: text/fhirpath
               expression: "code.coding.first().display"
+          - linkId: order-code
+            type: choice
+            text: Test code
+            hidden: true
+            initialExpression:
+              language: text/fhirpath
+              expression: "code.coding.first()"
+          - linkId: order-held
+            type: boolean
+            text: Postponed earlier
+            hidden: true
+            readOnly: true
+            initialExpression:
+              language: text/fhirpath
+              expression: "iif(status = 'on-hold', true, false)"
           - linkId: specimen-type
             type: choice
             text: Specimen collected
-            required: true
             answerOption:
               - valueCoding:
                   system: http://terminology.hl7.org/CodeSystem/v2-0487
@@ -85,7 +160,6 @@ item:
           - linkId: result-value
             type: string
             text: Result
-            required: true
           - linkId: result-interpretation
             type: choice
             text: Interpretation
@@ -98,9 +172,60 @@ item:
                   system: http://terminology.hl7.org/CodeSystem/v3-ObservationInterpretation
                   code: A
                   display: Abnormal
-  - linkId: conclusion
-    type: text
-    text: Conclusion
+          - linkId: test-action
+            type: choice
+            text: If this test cannot be completed now
+            answerOption:
+              - valueCoding:
+                  system: https://emr.nawi.ke/fhir/CodeSystem/opd-lab-action
+                  code: cancel
+                  display: Cancel this test (e.g. specimen unsuitable)
+              - valueCoding:
+                  system: https://emr.nawi.ke/fhir/CodeSystem/opd-lab-action
+                  code: postpone
+                  display: Postpone (patient told to come back)
+            enableWhen:
+              - question: order-held
+                operator: "="
+                answerBoolean: false
+          - linkId: test-action-held
+            type: choice
+            text: This test was postponed earlier. If it still cannot be done
+            answerOption:
+              - valueCoding:
+                  system: https://emr.nawi.ke/fhir/CodeSystem/opd-lab-action
+                  code: cancel
+                  display: Cancel this test
+            enableWhen:
+              - question: order-held
+                operator: "="
+                answerBoolean: true
+          - linkId: action-reason
+            type: string
+            text: Reason
+            enableBehavior: any
+            enableWhen:
+              - question: test-action
+                operator: "="
+                answerCoding:
+                  system: https://emr.nawi.ke/fhir/CodeSystem/opd-lab-action
+                  code: cancel
+              - question: test-action
+                operator: "="
+                answerCoding:
+                  system: https://emr.nawi.ke/fhir/CodeSystem/opd-lab-action
+                  code: postpone
+              - question: test-action-held
+                operator: "="
+                answerCoding:
+                  system: https://emr.nawi.ke/fhir/CodeSystem/opd-lab-action
+                  code: cancel
+      - linkId: conclusion
+        type: text
+        text: Conclusion
+        initialExpression:
+          language: text/fhirpath
+          expression: "%labReport.entry.resource.first().conclusion"
 meta:
   profile:
     - https://emr-core.beda.software/StructureDefinition/fhir-emr-questionnaire

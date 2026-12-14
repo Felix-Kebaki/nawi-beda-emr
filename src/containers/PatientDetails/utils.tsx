@@ -7,6 +7,7 @@ import {
     MedicineBoxOutlined,
     SnippetsOutlined,
     SubnodeOutlined,
+    FileSearchOutlined,
     UsergroupAddOutlined,
 } from '@ant-design/icons';
 import { t } from '@lingui/macro';
@@ -30,7 +31,7 @@ import {
 import { v4 as uuid4 } from 'uuid';
 
 import type { OverviewCard } from '@beda.software/emr/dist/containers/PatientDetails/PatientOverviewDynamic/components/StandardCard/types';
-import {generateUploadUrl, uploadFileWithXHR} from '@beda.software/emr/dist/services/file-upload'
+import { generateUploadUrl, uploadFileWithXHR } from '@beda.software/emr/dist/services/file-upload';
 import { createFHIRResource } from '@beda.software/emr/services';
 import { formatHumanDateTime } from '@beda.software/emr/utils';
 import { extractBundleResources } from '@beda.software/fhir-react';
@@ -54,13 +55,13 @@ import {
     observationDate,
     observationName,
     observationValue,
+    observationInterpretation,
     procedureDate,
     procedureTitle,
     rpName,
     rpRelationShip,
 } from './resourceDataGetters';
 import { AvailableResourceTypesStr, DashboardRT, MapResourceConfigType, UberListRT } from './types';
-
 
 export function getResourceConfigData<T extends Resource, RCM extends 'uberList' | 'dashboard'>(
     key: AvailableResourceTypesStr,
@@ -120,6 +121,35 @@ export function getResourceConfigData<T extends Resource, RCM extends 'uberList'
                     title: `Value`,
                     key: 'value',
                     render: makeRenderer(observationValue, renderColumnMode),
+                },
+            ],
+        },
+        LabResults: {
+            title: 'Laboratory results',
+            icon: <FileSearchOutlined />,
+            columns: [
+                {
+                    title: `Test`,
+                    key: 'test',
+                    render: makeRenderer(observationName, renderColumnMode),
+                    width: 200,
+                },
+                {
+                    title: `Result`,
+                    key: 'result',
+                    render: makeRenderer(observationValue, renderColumnMode),
+                },
+                {
+                    title: `Interpretation`,
+                    key: 'interpretation',
+                    render: makeRenderer(observationInterpretation, renderColumnMode),
+                    width: 150,
+                },
+                {
+                    title: `Date`,
+                    key: 'date',
+                    render: makeRenderer(observationDate, renderColumnMode),
+                    width: 120,
                 },
             ],
         },
@@ -212,7 +242,7 @@ export function getResourceConfigData<T extends Resource, RCM extends 'uberList'
                 },
                 {
                     title: 'Dosage',
-                    key: 'date',
+                    key: 'dosage',
                     render: makeRenderer(mrDosage, renderColumnMode),
                     width: 200,
                 },
@@ -413,17 +443,20 @@ export function prepareComposition(
                 title: 'Action',
                 key: 'share',
                 render: (resource) => {
-                    return (<>
-                        <Button
-                            type="link"
-                            onClick={() => {
-                                const ipsBundle = prepareIPSBundle(resource, bundle);
-                                navigator.clipboard.writeText(JSON.stringify(ipsBundle, null, 2));
-                                notification.success({
-                                    message: t`Bundle is copied to clipboard`,
-                                });
-                            }}
-                        >Copy</Button>
+                    return (
+                        <>
+                            <Button
+                                type="link"
+                                onClick={() => {
+                                    const ipsBundle = prepareIPSBundle(resource, bundle);
+                                    navigator.clipboard.writeText(JSON.stringify(ipsBundle, null, 2));
+                                    notification.success({
+                                        message: t`Bundle is copied to clipboard`,
+                                    });
+                                }}
+                            >
+                                Copy
+                            </Button>
                             <Button
                                 type="link"
                                 onClick={async () => {
@@ -433,17 +466,20 @@ export function prepareComposition(
                                         message: t`Bundle saved as DocumentReference`,
                                     });
                                 }}
-                            >Persist</Button>
-                    </>);
+                            >
+                                Persist
+                            </Button>
+                        </>
+                    );
                 },
             },
         ],
     };
 }
 
-async function saveBundle(composition: Composition, bundle: Bundle){
-    const response = await generateUploadUrl("bundle.json")
-    console.log(response)
+async function saveBundle(composition: Composition, bundle: Bundle) {
+    const response = await generateUploadUrl('bundle.json');
+    console.log(response);
     if (!isSuccess(response)) {
         return;
     }
@@ -461,17 +497,17 @@ async function saveBundle(composition: Composition, bundle: Bundle){
     await upload;
     const drResp = createFHIRResource<DocumentReference>({
         resourceType: 'DocumentReference',
-        docStatus: "final",
-        status: "current",
+        docStatus: 'final',
+        status: 'current',
         subject: composition.subject,
         content: [
             {
                 attachment: {
                     url: response.data.filename,
                     title: composition.title,
-                    contentType: "application/fhir+json"
-                }
-            }
+                    contentType: 'application/fhir+json',
+                },
+            },
         ],
         type: composition.type,
         date: composition.date,

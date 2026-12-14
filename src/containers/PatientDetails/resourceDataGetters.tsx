@@ -97,6 +97,8 @@ export const observationValue = (r: Observation): string | React.ReactElement =>
     }
     return 'Unknown';
 };
+export const observationInterpretation = (r: Observation): string =>
+    r.interpretation?.[0]?.coding?.[0]?.display ?? r.interpretation?.[0]?.text ?? '';
 export const immunizationVaccine = (r: Immunization) => r.vaccineCode.text ?? r.vaccineCode.coding?.[0].display ?? r.vaccineCode.coding?.[0].code ?? 'Unknown';
 export const immunizationDate = (r: Immunization) =>
     r.occurrenceDateTime ? formatHumanDate(r.occurrenceDateTime) : 'Unknown';

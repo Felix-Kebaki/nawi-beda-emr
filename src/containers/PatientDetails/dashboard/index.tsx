@@ -3,6 +3,13 @@ import { Patient } from 'fhir/r4b';
 import type { Dashboard, DashboardInstance } from '@beda.software/emr/dist/components/Dashboard/types';
 import { StandardCardContainerFabric } from '@beda.software/emr/dist/containers/PatientDetails/PatientOverviewDynamic/containers/StandardCardContainerFabric/index';
 
+import { GroupedByDateCardContainerFabric } from './containers/GroupedByDateCard';
+import {
+    conditionRawDate,
+    medicationRequestRawDate,
+    observationRawDate,
+    procedureRawDate,
+} from './containers/GroupedByDateCard/utils';
 import {
     prepareAllergies,
     prepareConditions,
@@ -14,13 +21,6 @@ import {
     prepareProcedures,
     prepareRelatedPersons,
 } from '../utils';
-import {
-    conditionRawDate,
-    GroupedByDateCardContainerFabric,
-    medicationRequestRawDate,
-    observationRawDate,
-    procedureRawDate,
-} from './containers/GroupedByDateCard';
 
 const patientDashboardConfig: DashboardInstance = {
     top: [
@@ -67,7 +67,9 @@ const patientDashboardConfig: DashboardInstance = {
                     _count: 50,
                 }),
             },
-            widget: GroupedByDateCardContainerFabric(prepareLabResults, observationRawDate),
+            widget: GroupedByDateCardContainerFabric(prepareLabResults, observationRawDate, {
+                seeAllType: 'LabResults'
+            }),
         },
         {
             query: {

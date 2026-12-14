@@ -27,7 +27,6 @@ mapping:
   - valueReference:
       reference: Mapping/opd-review
 item:
-  # Only the results for this visit, so the clinician is reviewing what the lab actually filed.
   - linkId: lab-summary
     type: group
     text: Laboratory Summary
@@ -43,7 +42,8 @@ item:
         readOnly: true
         initialExpression:
           language: text/fhirpath
-          expression: "%labResults.entry.resource.where(resourceType='Observation').select(code.text + ': ' + interpretation.first().coding.first().display).join('\\n')"
+          expression: "%labResults.entry.resource.where(resourceType='Observation').select(code.text & ': ' & valueString & iif(interpretation.exists(), ' (' & interpretation.first().coding.first().display & ')', '')).join('\\n')"
+  # Only the results for this visit, so the clinician is reviewing what the lab actually filed.
   - linkId: reviewed-report
     type: reference
     text: Report reviewed
@@ -52,7 +52,7 @@ item:
       - DiagnosticReport
     answerExpression:
       language: application/x-fhir-query
-      expression: "DiagnosticReport?encounter={{ %Encounter.id }}"
+      expression: "DiagnosticReport?encounter={{ %Encounter.id }}&status=final"
     choiceColumn:
       - forDisplay: true
         path: "conclusion"

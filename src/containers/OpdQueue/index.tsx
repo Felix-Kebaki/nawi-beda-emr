@@ -61,6 +61,11 @@ export interface OpdQueueProps {
     stations: OpdStation[];
     headerTitle: string;
     emptyReportTitle: string;
+    /**
+     * Task statuses this queue lists. Defaults to `ready`. The laboratory also lists `on-hold`,
+     * which is where tests the technician postponed wait for the patient to return.
+     */
+    statuses?: string[];
 }
 
 function stationOf(task: Task, stations: OpdStation[]): OpdStation | undefined {
@@ -68,7 +73,7 @@ function stationOf(task: Task, stations: OpdStation[]): OpdStation | undefined {
     return stations.find((station) => station.taskCode === code);
 }
 
-export function OpdQueue({ stations, headerTitle, emptyReportTitle }: OpdQueueProps) {
+export function OpdQueue({ stations, headerTitle, emptyReportTitle, statuses = ['ready'] }: OpdQueueProps) {
     return (
         <ResourceListPage<Task>
             headerTitle={headerTitle}
@@ -77,7 +82,7 @@ export function OpdQueue({ stations, headerTitle, emptyReportTitle }: OpdQueuePr
                 // Comma-separated tokens are an OR in FHIR search, so one query serves every
                 // station in this queue.
                 code: stations.map(({ taskCode }) => `${OPD_TASK_CODE_SYSTEM}|${taskCode}`).join(','),
-                status: 'ready',
+                status: statuses.join(','),
                 _include: ['Task:patient', 'Task:focus:Encounter'],
                 _sort: 'authored-on',
             }}
@@ -145,9 +150,18 @@ export function OpdQueue({ stations, headerTitle, emptyReportTitle }: OpdQueuePr
                     title: <Trans>Stage</Trans>,
                     dataIndex: 'businessStatus',
                     key: 'businessStatus',
-                    render: (_text, { resource }) =>
-                        resource.businessStatus?.coding?.find(({ system }) => system === OPD_WORKFLOW_STATUS_SYSTEM)
-                            ?.display ?? resource.businessStatus?.text,
+                    render: (_text, { resource }) => {
+                        const stage =
+                            resource.businessStatus?.coding?.find(
+                                ({ system }) => system === OPD_WORKFLOW_STATUS_SYSTEM,
+                            )?.display ?? resource.businessStatus?.text;
+
+                          if (resource.status !== 'on-hold') {
+                            return stage;
+                        }
+
+                        return <Tag color="gold">{stage ?? 'On hold'}</Tag>;
+                    },
                     width: 200,
                 },
             ]}

@@ -14,6 +14,7 @@ export function LabQueue() {
             stations={[{ taskCode: 'lab', questionnaireId: 'opd-lab-results', actionTitle: t`Record results` }]}
             headerTitle={t`Laboratory queue`}
             emptyReportTitle={t`Waiting for laboratory`}
+            statuses={['ready', 'on-hold']}
         />
     );
 }

@@ -8,27 +8,49 @@ body:
     - authorReference: "{{ %Author.resourceType + '/' + %Author.id }}"
     - recordedAt: "{{ %QuestionnaireResponse.authored }}"
     - visitKey: "{{ %Encounter.identifier.where(system = 'https://emr.nawi.ke/fhir/sid/opd-visit').value.first() }}"
-    - conclusion: "{{ %QuestionnaireResponse.answers('conclusion') }}"
-    - resultRows: "{[ %QuestionnaireResponse.repeat(item).where(linkId='result') ]}"
+    - conclusion: "{{ %QuestionnaireResponse.repeat(item).where(linkId='conclusion').answer.valueString.first() }}"
+    # Rows with a result.
+    - answeredRows: "{[ %QuestionnaireResponse.repeat(item).where(linkId='result').where(item.where(linkId='result-value').answer.exists()) ]}"
+    # One entry per distinct specimen type among the answered tests. Tests with no type chosen
+    # share an 'unspecified' specimen.
+    - specCodes: "{[ %answeredRows.select(iif(item.where(linkId='specimen-type').answer.exists(), item.where(linkId='specimen-type').answer.valueCoding.code.first(), 'unspecified')).distinct() ]}"
+    # Results saved by earlier submissions of this form (hidden rows).
+    - existingRows: "{[ %QuestionnaireResponse.repeat(item).where(linkId='existing-result') ]}"
+    # Tests open when the form loaded, tests still on screen at Submit, and the difference
+    # (the tests the technician removed).
+    - snapshotIds: "{[ %QuestionnaireResponse.repeat(item).where(linkId='order-snapshot').item.where(linkId='snapshot-order-id').answer.valueString ]}"
+    - presentIds: "{[ %QuestionnaireResponse.repeat(item).where(linkId='result').item.where(linkId='order-id').answer.valueString ]}"
+    - removedIds: "{[ %snapshotIds.where(($this in %presentIds).not()) ]}"
+    - ordersTotal: "{{ %presentIds.count() }}"
+    # Rows the technician cancelled or postponed without entering a result.
+    - cancelledRows: "{[ %QuestionnaireResponse.repeat(item).where(linkId='result').where(item.where(linkId='test-action' or linkId='test-action-held').answer.valueCoding.code = 'cancel' and item.where(linkId='result-value').answer.exists().not()) ]}"
+    - postponedRows: "{[ %QuestionnaireResponse.repeat(item).where(linkId='result').where(item.where(linkId='test-action').answer.valueCoding.code = 'postpone' and item.where(linkId='result-value').answer.exists().not()) ]}"
+    - resolvedCount: "{{ %answeredRows.count() + %cancelledRows.count() }}"
+    - anyResolved: "{{ %resolvedCount > 0 }}"
+    - allDone: "{{ %resolvedCount >= %ordersTotal }}"
+    # Tests still open (no result, not cancelled), and those of them that are postponed:
+    # postponed now, or already on hold from an earlier submission.
+    - openRows: "{[ %QuestionnaireResponse.repeat(item).where(linkId='result').where(item.where(linkId='order-id').answer.exists() and item.where(linkId='result-value').answer.exists().not() and item.where(linkId='test-action' or linkId='test-action-held').answer.valueCoding.code.where($this = 'cancel').exists().not()) ]}"
+    - heldRows: "{[ %openRows.where(item.where(linkId='test-action').answer.valueCoding.code.where($this = 'postpone').exists() or item.where(linkId='order-held').answer.valueBoolean = true) ]}"
+    - onlyPostponedLeft: "{{ %heldRows.count() > 0 and %heldRows.count() = %openRows.count() }}"
+    - removedRows: "{[ %QuestionnaireResponse.repeat(item).where(linkId='order-snapshot').where(item.where(linkId='snapshot-order-id').answer.valueString in %removedIds) ]}"
   resourceType: Bundle
   type: transaction
   entry:
-    # One specimen per test, keyed on the visit and the test request.
-    - "{% for index, row in %resultRows %}":
+    - "{% for index, specCode in %specCodes %}":
         "{% assign %}":
-          - specOrderId: "{{ %row.item.where(linkId='order-id').answer.valueString.first() }}"
-          - specType: "{{ %row.item.where(linkId='specimen-type').answer.valueCoding.first() }}"
-        "{% if %specOrderId.exists() %}":
-          fullUrl: "{{ 'urn:uuid:opd-specimen-' & %index.toString() }}"
+          - specType: "{{ %answeredRows.item.where(linkId='specimen-type').answer.valueCoding.where(code = %specCode).first() }}"
+        "{% if %specCode.exists() %}":
+          fullUrl: "{{ 'urn:uuid:opd-specimen-' & %specCode }}"
           request:
             url: /Specimen
             method: POST
-            ifNoneExist: "identifier=https://emr.nawi.ke/fhir/sid/opd-specimen|{{ %visitKey }}-{{ %specOrderId }}"
+            ifNoneExist: "identifier=https://emr.nawi.ke/fhir/sid/opd-specimen|{{ %visitKey }}-{{ %specCode }}"
           resource:
             resourceType: Specimen
             identifier:
               - system: https://emr.nawi.ke/fhir/sid/opd-specimen
-                value: "{{ %visitKey }}-{{ %specOrderId }}"
+                value: "{{ %visitKey }}-{{ %specCode }}"
             status: available
             type:
               coding:
@@ -40,13 +62,15 @@ body:
               collectedDateTime: "{{ %recordedAt }}"
               collector:
                 reference: "{{ %authorReference }}"
-    # One result per test, linked to its own specimen.
-    - "{% for index, row in %resultRows %}":
+
+    - "{% for index, row in %answeredRows %}":
         "{% assign %}":
           - orderId: "{{ %row.item.where(linkId='order-id').answer.valueString.first() }}"
           - orderName: "{{ %row.item.where(linkId='order-name').answer.valueString.first() }}"
+          - orderCoding: "{{ %row.item.where(linkId='order-code').answer.valueCoding.first() }}"
           - resultValue: "{{ %row.item.where(linkId='result-value').answer.valueString.first() }}"
           - resultInterp: "{{ %row.item.where(linkId='result-interpretation').answer.valueCoding.first() }}"
+          - specCode: "{{ iif(%row.item.where(linkId='specimen-type').answer.exists(), %row.item.where(linkId='specimen-type').answer.valueCoding.code.first(), 'unspecified') }}"
         "{% if %orderId.exists() %}":
           fullUrl: "{{ 'urn:uuid:opd-lab-result-' & %index.toString() }}"
           request:
@@ -65,6 +89,8 @@ body:
                     code: laboratory
                     display: Laboratory
             code:
+              coding:
+                - "{{ %orderCoding }}"
               text: "{{ %orderName }}"
             basedOn:
               - reference: "{{ 'ServiceRequest/' + %orderId }}"
@@ -80,48 +106,48 @@ body:
               - coding:
                   - "{{ %resultInterp }}"
             specimen:
-              reference: "{{ 'urn:uuid:opd-specimen-' & %index.toString() }}"
+              reference: "{{ 'urn:uuid:opd-specimen-' & %specCode }}"
 
-    - request:
-        url: /DiagnosticReport
-        method: POST
-        ifNoneExist: "identifier=https://emr.nawi.ke/fhir/sid/opd-lab-report|{{ %visitKey }}"
-      resource:
-        resourceType: DiagnosticReport
-        identifier:
-          - system: https://emr.nawi.ke/fhir/sid/opd-lab-report
-            value: "{{ %visitKey }}"
-        status: final
-        category:
-          - coding:
-              - system: http://terminology.hl7.org/CodeSystem/v2-0074
-                code: LAB
-                display: Laboratory
-        code:
-          coding:
-            - system: http://loinc.org
-              code: 11502-2
-              display: Laboratory report
-        subject:
-          reference: "{{ %patientReference }}"
-        encounter:
-          reference: "{{ %encounterReference }}"
-        effectiveDateTime: "{{ %recordedAt }}"
-        issued: "{{ %recordedAt }}"
-        performer:
-          - reference: "{{ %authorReference }}"
-        specimen:
-          - "{% for index, row in %resultRows %}":
-              "{% if %row.item.where(linkId='order-id').answer.exists() %}":
-                reference: "{{ 'urn:uuid:opd-specimen-' & %index.toString() }}"
-        conclusion: "{{ %conclusion }}"
-        result:
-          - "{% for index, row in %resultRows %}":
-              "{% if %row.item.where(linkId='order-id').answer.exists() %}":
-                reference: "{{ 'urn:uuid:opd-lab-result-' & %index.toString() }}"
+    # The report exists from the first submission. It is rewritten each time so it lists every
+    # result so far, and becomes final when all tests are answered or cancelled.
+    - "{% if %anyResolved %}":
+        request:
+          method: PUT
+          url: "DiagnosticReport?identifier=https://emr.nawi.ke/fhir/sid/opd-lab-report|{{ %visitKey }}"
+        resource:
+          resourceType: DiagnosticReport
+          identifier:
+            - system: https://emr.nawi.ke/fhir/sid/opd-lab-report
+              value: "{{ %visitKey }}"
+          status: "{{ iif(%allDone, 'final', 'partial') }}"
+          category:
+            - coding:
+                - system: http://terminology.hl7.org/CodeSystem/v2-0074
+                  code: LAB
+                  display: Laboratory
+          code:
+            coding:
+              - system: http://loinc.org
+                code: 11502-2
+                display: Laboratory report
+          subject:
+            reference: "{{ %patientReference }}"
+          encounter:
+            reference: "{{ %encounterReference }}"
+          effectiveDateTime: "{{ %recordedAt }}"
+          issued: "{{ %recordedAt }}"
+          performer:
+            - reference: "{{ %authorReference }}"
+          conclusion: "{{ %conclusion }}"
+          result:
+            - "{% for index, row in %existingRows %}":
+                reference: "{{ 'Observation/' + %row.item.where(linkId='existing-result-id').answer.valueString.first() }}"
+            - "{% for index, row in %answeredRows %}":
+                "{% if %row.item.where(linkId='order-id').answer.exists() %}":
+                  reference: "{{ 'urn:uuid:opd-lab-result-' & %index.toString() }}"
 
-    # Close each test request that was answered.
-    - "{% for index, row in %resultRows %}":
+    # Close the answered test requests.
+    - "{% for index, row in %answeredRows %}":
         "{% assign %}":
           - orderId: "{{ %row.item.where(linkId='order-id').answer.valueString.first() }}"
         "{% if %orderId.exists() %}":
@@ -140,62 +166,268 @@ body:
                   - name: value
                     valueCode: completed
 
-    - request:
-        method: PATCH
-        url: "Task?identifier=https://emr.nawi.ke/fhir/sid/opd-task|{{ %visitKey }}-lab"
-      resource:
-        resourceType: Parameters
-        parameter:
-          - name: operation
-            part:
-              - name: type
-                valueCode: replace
-              - name: path
-                valueString: Task.status
-              - name: value
-                valueCode: completed
-          - name: operation
-            part:
-              - name: type
-                valueCode: replace
-              - name: path
-                valueString: Task.businessStatus
-              - name: value
-                valueCodeableConcept:
-                  coding:
-                    - system: https://emr.nawi.ke/fhir/CodeSystem/opd-workflow-status
-                      code: completed
-                      display: Completed
+    # Cancel the test requests marked as cancelled.
+    - "{% for index, row in %cancelledRows %}":
+        "{% assign %}":
+          - orderId: "{{ %row.item.where(linkId='order-id').answer.valueString.first() }}"
+        "{% if %orderId.exists() %}":
+          request:
+            method: PATCH
+            url: "{{ 'ServiceRequest/' + %orderId }}"
+          resource:
+            resourceType: Parameters
+            parameter:
+              - name: operation
+                part:
+                  - name: type
+                    valueCode: replace
+                  - name: path
+                    valueString: ServiceRequest.status
+                  - name: value
+                    valueCode: revoked
 
-    # Results are back; the clinician has to look at them. Journey step 5.
-    - request:
-        url: /Task
-        method: POST
-        ifNoneExist: "identifier=https://emr.nawi.ke/fhir/sid/opd-task|{{ %visitKey }}-review"
-      resource:
-        resourceType: Task
-        status: ready
-        intent: order
-        identifier:
-          - system: https://emr.nawi.ke/fhir/sid/opd-task
-            value: "{{ %visitKey }}-review"
-        code:
-          coding:
-            - system: https://emr.nawi.ke/fhir/CodeSystem/opd-task
-              code: review
-              display: Results review
-          text: Results review
-        businessStatus:
-          coding:
-            - system: https://emr.nawi.ke/fhir/CodeSystem/opd-workflow-status
-              code: ready-for-review
-              display: Ready for review
-        priority: routine
-        description: Review laboratory results and confirm or revise the diagnosis.
-        focus:
-          reference: "{{ %encounterReference }}"
-        "for":
-          reference: "{{ %patientReference }}"
-        authoredOn: "{{ %recordedAt }}"
-        requester:
-          reference: "{{ %authorReference }}"
+    # Tests postponed now: the request goes on hold, with the reason saved as a note.
+    - "{% for index, row in %postponedRows %}":
+        "{% assign %}":
+          - orderId: "{{ %row.item.where(linkId='order-id').answer.valueString.first() }}"
+          - reason: "{{ %row.item.where(linkId='action-reason').answer.valueString.first() }}"
+        "{% if %orderId.exists() %}":
+          request:
+            method: PATCH
+            url: "{{ 'ServiceRequest/' + %orderId }}"
+          resource:
+            resourceType: Parameters
+            parameter:
+              - name: operation
+                part:
+                  - name: type
+                    valueCode: replace
+                  - name: path
+                    valueString: ServiceRequest.status
+                  - name: value
+                    valueCode: on-hold
+              - name: operation
+                part:
+                  - name: type
+                    valueCode: add
+                  - name: path
+                    valueString: ServiceRequest
+                  - name: name
+                    valueString: note
+                  - name: value
+                    valueAnnotation:
+                      time: "{{ %recordedAt }}"
+                      text: "{{ 'Postponed' & iif(%reason.exists(), ': ' & %reason, '') }}"
+                    
+    # Tests the technician removed from the form are cancelled.
+    - "{% for index, removedId in %removedIds %}":
+        "{% if %removedId.exists() %}":
+          request:
+            method: PATCH
+            url: "{{ 'ServiceRequest/' + %removedId }}"
+          resource:
+            resourceType: Parameters
+            parameter:
+              - name: operation
+                part:
+                  - name: type
+                    valueCode: replace
+                  - name: path
+                    valueString: ServiceRequest.status
+                  - name: value
+                    valueCode: revoked
+
+    # Audit record for each cancelled test, with the reason.
+    - "{% for index, row in %cancelledRows %}":
+        "{% assign %}":
+          - orderId: "{{ %row.item.where(linkId='order-id').answer.valueString.first() }}"
+          - orderName: "{{ %row.item.where(linkId='order-name').answer.valueString.first() }}"
+          - orderCoding: "{{ %row.item.where(linkId='order-code').answer.valueCoding.first() }}"
+          - reason: "{{ %row.item.where(linkId='action-reason').answer.valueString.first() }}"
+        "{% if %orderId.exists() %}":
+          request:
+            url: /DiagnosticReport
+            method: POST
+            ifNoneExist: "identifier=https://emr.nawi.ke/fhir/sid/opd-lab-cancelled|{{ %visitKey }}-{{ %orderId }}"
+          resource:
+            resourceType: DiagnosticReport
+            identifier:
+              - system: https://emr.nawi.ke/fhir/sid/opd-lab-cancelled
+                value: "{{ %visitKey }}-{{ %orderId }}"
+            status: cancelled
+            category:
+              - coding:
+                  - system: http://terminology.hl7.org/CodeSystem/v2-0074
+                    code: LAB
+                    display: Laboratory
+            code:
+              coding:
+                - "{{ %orderCoding }}"
+              text: "{{ %orderName }}"
+            basedOn:
+              - reference: "{{ 'ServiceRequest/' + %orderId }}"
+            subject:
+              reference: "{{ %patientReference }}"
+            encounter:
+              reference: "{{ %encounterReference }}"
+            effectiveDateTime: "{{ %recordedAt }}"
+            issued: "{{ %recordedAt }}"
+            performer:
+              - reference: "{{ %authorReference }}"
+            conclusion: "{{ 'Test cancelled' & iif(%reason.exists(), ': ' & %reason, '') }}"
+
+    # Audit record for each test removed by deleting its row (no reason can be captured).
+    - "{% for index, row in %removedRows %}":
+        "{% assign %}":
+          - orderId: "{{ %row.item.where(linkId='snapshot-order-id').answer.valueString.first() }}"
+          - orderName: "{{ %row.item.where(linkId='snapshot-order-name').answer.valueString.first() }}"
+        "{% if %orderId.exists() %}":
+          request:
+            url: /DiagnosticReport
+            method: POST
+            ifNoneExist: "identifier=https://emr.nawi.ke/fhir/sid/opd-lab-cancelled|{{ %visitKey }}-{{ %orderId }}"
+          resource:
+            resourceType: DiagnosticReport
+            identifier:
+              - system: https://emr.nawi.ke/fhir/sid/opd-lab-cancelled
+                value: "{{ %visitKey }}-{{ %orderId }}"
+            status: cancelled
+            category:
+              - coding:
+                  - system: http://terminology.hl7.org/CodeSystem/v2-0074
+                    code: LAB
+                    display: Laboratory
+            code:
+              text: "{{ %orderName }}"
+            basedOn:
+              - reference: "{{ 'ServiceRequest/' + %orderId }}"
+            subject:
+              reference: "{{ %patientReference }}"
+            encounter:
+              reference: "{{ %encounterReference }}"
+            effectiveDateTime: "{{ %recordedAt }}"
+            issued: "{{ %recordedAt }}"
+            performer:
+              - reference: "{{ %authorReference }}"
+            conclusion: Test removed from the lab form. No reason was recorded.
+
+    - "{% if %allDone %}":
+        request:
+          method: PATCH
+          url: "Task?identifier=https://emr.nawi.ke/fhir/sid/opd-task|{{ %visitKey }}-lab"
+        resource:
+          resourceType: Parameters
+          parameter:
+            - name: operation
+              part:
+                - name: type
+                  valueCode: replace
+                - name: path
+                  valueString: Task.status
+                - name: value
+                  valueCode: completed
+            - name: operation
+              part:
+                - name: type
+                  valueCode: replace
+                - name: path
+                  valueString: Task.businessStatus
+                - name: value
+                  valueCodeableConcept:
+                    coding:
+                      - system: https://emr.nawi.ke/fhir/CodeSystem/opd-workflow-status
+                        code: completed
+                        display: Completed
+
+    # Results are complete; the clinician has to look at them. Journey step 5.
+    - "{% if %allDone %}":
+        request:
+          url: /Task
+          method: POST
+          ifNoneExist: "identifier=https://emr.nawi.ke/fhir/sid/opd-task|{{ %visitKey }}-review"
+        resource:
+          resourceType: Task
+          status: ready
+          intent: order
+          identifier:
+            - system: https://emr.nawi.ke/fhir/sid/opd-task
+              value: "{{ %visitKey }}-review"
+          code:
+            coding:
+              - system: https://emr.nawi.ke/fhir/CodeSystem/opd-task
+                code: review
+                display: Results review
+            text: Results review
+          businessStatus:
+            coding:
+              - system: https://emr.nawi.ke/fhir/CodeSystem/opd-workflow-status
+                code: ready-for-review
+                display: Ready for review
+          priority: routine
+          description: Review laboratory results and confirm or revise the diagnosis.
+          focus:
+            reference: "{{ %encounterReference }}"
+          "for":
+            reference: "{{ %patientReference }}"
+          authoredOn: "{{ %recordedAt }}"
+          requester:
+            reference: "{{ %authorReference }}"
+            
+            
+    - "{% if %onlyPostponedLeft %}":
+        request:
+          method: PATCH
+          url: "Task?identifier=https://emr.nawi.ke/fhir/sid/opd-task|{{ %visitKey }}-lab"
+        resource:
+          resourceType: Parameters
+          parameter:
+            - name: operation
+              part:
+                - name: type
+                  valueCode: replace
+                - name: path
+                  valueString: Task.status
+                - name: value
+                  valueCode: on-hold
+            - name: operation
+              part:
+                - name: type
+                  valueCode: replace
+                - name: path
+                  valueString: Task.businessStatus
+                - name: value
+                  valueCodeableConcept:
+                    coding:
+                      - system: https://emr.nawi.ke/fhir/CodeSystem/opd-workflow-status
+                        code: postponed
+                        display: "{{ 'Postponed: ' & %heldRows.count().toString() }}"
+
+    # Work is still open and not all of it is postponed, so a task parked as on-hold goes back
+    # to ready. If it was already ready, this changes nothing.
+    - "{% if %allDone.not() and %onlyPostponedLeft.not() %}":
+        request:
+          method: PATCH
+          url: "Task?identifier=https://emr.nawi.ke/fhir/sid/opd-task|{{ %visitKey }}-lab"
+        resource:
+          resourceType: Parameters
+          parameter:
+            - name: operation
+              part:
+                - name: type
+                  valueCode: replace
+                - name: path
+                  valueString: Task.status
+                - name: value
+                  valueCode: ready
+            - name: operation
+              part:
+                - name: type
+                  valueCode: replace
+                - name: path
+                  valueString: Task.businessStatus
+                - name: value
+                  valueCodeableConcept:
+                    coding:
+                      - system: https://emr.nawi.ke/fhir/CodeSystem/opd-workflow-status
+                        code: ready-for-lab
+                        display: Ready for laboratory

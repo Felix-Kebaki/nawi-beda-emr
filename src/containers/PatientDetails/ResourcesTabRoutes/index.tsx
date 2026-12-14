@@ -10,6 +10,7 @@ import { getResourceConfigData } from '../utils';
 const RESOURCE_TYPES: AvailableResourceTypesStr[] = [
     'Condition',
     'Observation',
+    'LabResults',
     'AllergyIntolerance',
     'MedicationRequest',
     'MedicationStatement',

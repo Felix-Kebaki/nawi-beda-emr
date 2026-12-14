@@ -9,15 +9,20 @@ import { getResourceConfigData } from '../utils';
 
 export function ResourceList() {
     const params = useParams();
-    const resourceType = params?.resourceType as AvailableResourceTypesStr
-    const patientId = params?.id || ''
-    const { columns } = getResourceConfigData(resourceType, 'uberList')
+    const tab = params?.resourceType as AvailableResourceTypesStr;
+    const patientId = params?.id || '';
+    const { columns } = getResourceConfigData(tab, 'uberList');
+
+    // "LabResults" is a view of Observations, not a FHIR resource type of its own.
+    const resourceType = tab === 'LabResults' ? 'Observation' : tab;
+    const searchParams =
+        tab === 'LabResults' ? { patient: patientId, category: 'laboratory' } : { patient: patientId };
 
     return (
         <ResourceListPageContent<Resource>
             resourceType={resourceType}
-            searchParams={{'patient': patientId}}
+            searchParams={searchParams}
             getTableColumns={() => columns}
         />
     );
-};
+}

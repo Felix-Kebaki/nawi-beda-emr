@@ -16,6 +16,7 @@ export type AvailableResourceTypesStr =
     | 'AllergyIntolerance'
     | 'Condition'
     | 'Observation'
+    | 'LabResults'
     | 'Immunization'
     | 'MedicationStatement'
     | 'MedicationRequest'
@@ -54,6 +55,7 @@ export type MapResourceConfigType = {
     AllergyIntolerance: UberListRT<AllergyIntolerance> | DashboardRT<AllergyIntolerance>;
     Condition: UberListRT<Condition> | DashboardRT<Condition>;
     Observation: UberListRT<Observation> | DashboardRT<Observation>;
+    LabResults: UberListRT<Observation> | DashboardRT<Observation>;
     Immunization: UberListRT<Immunization> | DashboardRT<Immunization>;
     MedicationStatement: UberListRT<MedicationStatement> | DashboardRT<MedicationStatement>;
     MedicationRequest: UberListRT<MedicationRequest> | DashboardRT<MedicationRequest>;

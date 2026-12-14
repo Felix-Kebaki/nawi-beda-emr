@@ -8,7 +8,7 @@ clinician                          lab tech              pharmacist
     ├─ Start consultation ────────────►│ (if tests ordered)   │
     │  Encounter in-progress           │                      │
     │  Condition + note                ├─ Record results      │
-    │  ServiceRequest × n              │  Specimen            │
+    │  ServiceRequest × n              │  Specimen per type   │
     │  MedicationRequest × n           │  Observation × n     │
     │  Task consultation completed     │  DiagnosticReport    │
     │                                  │  ServiceRequests done│
@@ -38,7 +38,9 @@ Lab and pharmacy run **in parallel**, not in sequence. The consultation creates 
 
 **Consultation** always writes a `Condition` (encounter-diagnosis, with the clinician's certainty as `verificationStatus`) and an `Observation` carrying the clinical note. It conditionally writes a second `Condition`, up to three `ServiceRequest`s and up to three `MedicationRequest`s.
 
-**Laboratory** writes one `Specimen`, one `Observation` per result, and a `DiagnosticReport` that references the specimen and every result recorded.
+**Laboratory** writes one `Specimen` per specimen type used in the visit (blood, urine and so on), so tests that share a sample share a Specimen. It writes one `Observation` per answered test, carrying the test's coding and display text and pointing at its specimen and its order. It also writes one `DiagnosticReport` per visit that lists every result recorded so far. The report is `partial` until every test is answered or cancelled, then `final`.
+
+Results can be submitted in several rounds. Each submission saves the tests answered in that round, closes their orders, and rewrites the report to include earlier results. The conclusion is pre-filled from the existing report, so the technician can edit it or leave it.
 
 **Pharmacy** writes one `MedicationDispense` per dispensed item, each linked to the prescription it satisfies.
 
@@ -81,14 +83,16 @@ Everything keys off the **visit key** — the business identifier `opd-start-vis
 | Condition | `<visit-key>-dx-primary`, `-dx-secondary` |
 | ServiceRequest | `<visit-key>-lab-<test code>` |
 | MedicationRequest | `<visit-key>-rx-<medication code>` |
-| Specimen / DiagnosticReport | `<visit-key>` |
+| Specimen | `<visit-key>-<specimen type code>` (`unspecified` if no type was chosen) |
+| DiagnosticReport (results) | `<visit-key>` |
+| DiagnosticReport (cancelled test) | `<visit-key>-<order id>` |
 | Lab result Observation | `<visit-key>-<order id>` |
 | MedicationDispense | `<visit-key>-<prescription id>` |
 | Task | `<visit-key>-lab`, `-pharmacy` |
 
 Keys derive from row **content**, not row position. With a repeating group, deleting a row shifts every later index, so a position-keyed identifier would create duplicates and orphan the originals on resubmit.
 
-Every one uses `ifNoneExist`, so resubmitting any form updates in place. Clinical notes and result observations are the deliberate exception where a second reading is legitimate.
+Every one uses `ifNoneExist`, except the results `DiagnosticReport`, which is written with a conditional `PUT` so it can be rewritten as more results arrive. Clinical notes and result observations are the deliberate exception where a second reading is legitimate.
 
 ## Two FHIR mechanics worth knowing
 
@@ -105,11 +109,22 @@ Both downstream forms use `answerExpression` to query the server when the form o
 | Laboratory | `ServiceRequest?encounter={{ %Encounter.id }}&status=active` | Only tests ordered for this visit |
 | Pharmacy | `MedicationRequest?encounter={{ %Encounter.id }}&status=active` | Only prescriptions written for this visit |
 
-The answers are **references**, which buys more than a constraint. The lab form previously assumed slot 1 meant order 1; a technician entering results out of order would file the malaria result against the FBC request and close the wrong order — silently, with no error. Selecting the order itself removes the assumption: `Observation.basedOn` points at the request the result answers, and the mapping closes exactly that request.
+**Laboratory.** The form creates one block per active test request, so results are entered against the tests the clinician ordered. Each block carries the order's id and coding in hidden items, so `Observation.basedOn` points at the request the result answers and the mapping closes exactly that request. Earlier versions asked the technician to pick the test from a list in each result row, which allowed a result to be filed against the wrong order.
 
-Verified by filling the slots deliberately out of order: each result linked to its own order and each order closed correctly.
+**Coding on results.** The lab `Observation` carries the test's coding (copied from the order through a hidden item) as well as its display text, so results can be searched by test code without following the link.
 
-**The trade-off.** A reference answer carries no code. The `Observation` and `MedicationDispense` hold the display text and point at the order, which carries the coding. Correct normalisation, but a report wanting the code must follow the link.
+## Partial results, cancelling and postponing a test
+
+The lab task stays open until every test on the form is answered or cancelled. The clinician's `review` task is only created when that happens. Results already submitted show on the patient dashboard in the meantime.
+
+| Action | What the form does | Effect |
+| --- | --- | --- |
+| Result entered | Specimen, result and interpretation are optional per test | Observation saved, order `completed` |
+| Cancel this test | Technician chooses *Cancel* and gives a reason | Order `revoked`, plus a `DiagnosticReport` with status `cancelled` and the reason as its conclusion |
+| Postpone | Technician chooses *Postpone* and gives a reason | If only postponed tests remain, the lab Task becomes `on-hold` with the reasons as its status reason |
+| Remove the test row | The row disappears from the form | On submit the order is `revoked` and a cancelled `DiagnosticReport` records that it was removed with no reason |
+
+Removal is detected by a hidden list of the orders that were open when the form loaded, compared with the rows still present at submit. Every stop is recorded, so there is an audit trail for each change the workflow makes.
 
 ## Scope boundaries
 
@@ -118,3 +133,6 @@ Verified by filling the slots deliberately out of order: each result linked to i
 3. **No prescribing safety checks.** The formulary carries no strengths, forms, interactions or contraindications, and nothing checks against `AllergyIntolerance`. The workflow guide's "check for drug interactions" (§4.5) is unimplemented.
 4. **Neither catalogue has been clinically reviewed.** Both need sign-off — the lab menu from a laboratory lead, the formulary from a pharmacist.
 5. **Lab results are free text.** `valueString` rather than typed quantities with units and reference ranges, so results are not machine-comparable and cannot drive trend charts or abnormal-flagging beyond the manual interpretation field.
+6. **A postponed lab task stays in the lab queue.** It is `on-hold` with a "Postponed" status and its reason. Submitting the lab form with work still open that isn't all postponed puts it back to `ready`. The clinician's review task is still only created when every test is answered or cancelled.
+7. **Removing a test row has no confirmation.** The form renderer draws the remove button, so the form file cannot add a pop-up. The removal is recorded in a cancelled `DiagnosticReport`, and closing the form without submitting undoes it.
+8. **Cancelling every test still raises a review task** for the clinician, with no results to review.
