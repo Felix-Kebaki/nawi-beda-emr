@@ -1,0 +1,20 @@
+/* Laboratory form: tests come from the clinician's requests, so there is no Add button. */
+.lab-form-modal [data-testid="add-another-answer-button"] {
+    display: none;
+}
+
+/* Laboratory form: remove buttons show only an X. */
+.lab-form-modal .ant-btn:has(.anticon-delete) > span:not(.ant-btn-icon) {
+    display: none;
+}
+.lab-form-modal .anticon-delete svg {
+    display: none;
+}
+.lab-form-modal .anticon-delete {
+    display: inline-block;
+    width: 14px;
+    height: 14px;
+    background-color: currentColor;
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round'%3E%3Cpath d='M5 5l14 14M19 5L5 19'/%3E%3C/svg%3E") center / contain no-repeat;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round'%3E%3Cpath d='M5 5l14 14M19 5L5 19'/%3E%3C/svg%3E") center / contain no-repeat;
+}

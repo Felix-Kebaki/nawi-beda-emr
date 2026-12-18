@@ -50,6 +50,8 @@ export interface OpdStation {
     /** Questionnaire launched for a queued item. Omit while a station has no form yet. */
     questionnaireId?: string;
     actionTitle?: string;
+    /** Optional class for this station's form modal, so forms can be styled per station. */
+    modalClassName?: string;
 }
 
 export interface OpdQueueProps {
@@ -180,11 +182,17 @@ export function OpdQueue({ stations, headerTitle, emptyReportTitle, statuses = [
                 },
             ]}
             getRecordActions={({ resource }) => {
-                // The action depends on which station the row belongs to, so a mixed queue
-                // offers the right form per row.
                 const station = stationOf(resource, stations);
                 return station?.questionnaireId
-                    ? [questionnaireAction(station.actionTitle ?? t`Open`, station.questionnaireId)]
+                    ? [
+                          questionnaireAction(
+                              station.actionTitle ?? t`Open`,
+                              station.questionnaireId,
+                              station.modalClassName
+                                  ? { extra: { modalProps: { className: station.modalClassName } } }
+                                  : undefined,
+                          ),
+                      ]
                     : [];
             }}
             getReportColumns={(bundle) => [{ title: emptyReportTitle, value: bundle.total }]}

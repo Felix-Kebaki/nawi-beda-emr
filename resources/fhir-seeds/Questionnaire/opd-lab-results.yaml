@@ -46,8 +46,8 @@ item:
       - linkId: removal-note
         type: display
         text: >-
-          To stop a test, choose Cancel or Postpone on that test and give a reason. Removing a
-          test row cancels it when you submit.
+           To stop a test, choose Cancel or Postpone on that test and give a reason. Removing a
+           test row only hides it for this submission.
       # One block per requested test, created automatically from the lookup above.
       - linkId: orders-total
         type: integer

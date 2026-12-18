@@ -9,6 +9,7 @@ body:
     - recordedAt: "{{ %QuestionnaireResponse.authored }}"
     - visitKey: "{{ %Encounter.identifier.where(system = 'https://emr.nawi.ke/fhir/sid/opd-visit').value.first() }}"
     - dispenseRows: "{[ %QuestionnaireResponse.repeat(item).where(linkId='dispense') ]}"
+    - extraRows: "{[ %QuestionnaireResponse.repeat(item).where(linkId='dispense').where(item.where(linkId='prescription-id').answer.exists().not() and item.where(linkId='extra-medication').answer.exists() and item.where(linkId='dispense-quantity').answer.exists()) ]}"
   resourceType: Bundle
   type: transaction
   entry:
@@ -62,6 +63,72 @@ body:
                     valueString: MedicationRequest.status
                   - name: value
                     valueCode: completed
+
+    # A medicine the pharmacist added: recorded as a completed prescription, so billing can
+    # price it by its code, and a dispense record that points at it.
+    - "{% for index, row in %extraRows %}":
+        "{% assign %}":
+          - extraMed: "{{ %row.item.where(linkId='extra-medication').answer.valueCoding.first() }}"
+          - extraDosage: "{{ %row.item.where(linkId='extra-dosage').answer.valueString.first() }}"
+        "{% if %extraMed.exists() %}":
+          fullUrl: "{{ 'urn:uuid:opd-extra-rx-' & %extraMed.code }}"
+          request:
+            url: /MedicationRequest
+            method: POST
+            ifNoneExist: "identifier=https://emr.nawi.ke/fhir/sid/opd-prescription|{{ %visitKey }}-rx-extra-{{ %extraMed.code }}"
+          resource:
+            resourceType: MedicationRequest
+            identifier:
+              - system: https://emr.nawi.ke/fhir/sid/opd-prescription
+                value: "{{ %visitKey }}-rx-extra-{{ %extraMed.code }}"
+            status: completed
+            intent: order
+            medicationCodeableConcept:
+              coding:
+                - "{{ %extraMed }}"
+            subject:
+              reference: "{{ %patientReference }}"
+            encounter:
+              reference: "{{ %encounterReference }}"
+            authoredOn: "{{ %recordedAt }}"
+            requester:
+              reference: "{{ %authorReference }}"
+            dosageInstruction:
+              - text: "{{ %extraDosage }}"
+            note:
+              - text: Added at dispensing. Not prescribed by a clinician.
+
+    - "{% for index, row in %extraRows %}":
+        "{% assign %}":
+          - extraMed: "{{ %row.item.where(linkId='extra-medication').answer.valueCoding.first() }}"
+          - quantity: "{{ %row.item.where(linkId='dispense-quantity').answer.valueInteger.first() }}"
+        "{% if %extraMed.exists() %}":
+          request:
+            url: /MedicationDispense
+            method: POST
+            ifNoneExist: "identifier=https://emr.nawi.ke/fhir/sid/opd-dispense|{{ %visitKey }}-extra-{{ %extraMed.code }}"
+          resource:
+            resourceType: MedicationDispense
+            identifier:
+              - system: https://emr.nawi.ke/fhir/sid/opd-dispense
+                value: "{{ %visitKey }}-extra-{{ %extraMed.code }}"
+            status: completed
+            medicationCodeableConcept:
+              coding:
+                - "{{ %extraMed }}"
+              text: "{{ %extraMed.display }}"
+            subject:
+              reference: "{{ %patientReference }}"
+            context:
+              reference: "{{ %encounterReference }}"
+            performer:
+              - actor:
+                  reference: "{{ %authorReference }}"
+            authorizingPrescription:
+              - reference: "{{ 'urn:uuid:opd-extra-rx-' & %extraMed.code }}"
+            quantity:
+              value: "{{ %quantity }}"
+            whenHandedOver: "{{ %recordedAt }}"
 
     - request:
         method: PATCH

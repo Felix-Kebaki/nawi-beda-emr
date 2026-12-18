@@ -11,7 +11,7 @@ import { OpdQueue } from 'src/containers/OpdQueue';
 export function LabQueue() {
     return (
         <OpdQueue
-            stations={[{ taskCode: 'lab', questionnaireId: 'opd-lab-results', actionTitle: t`Record results` }]}
+            stations={[{ taskCode: 'lab', questionnaireId: 'opd-lab-results', actionTitle: t`Record results`, modalClassName: 'lab-form-modal' }]}
             headerTitle={t`Laboratory queue`}
             emptyReportTitle={t`Waiting for laboratory`}
             statuses={['ready', 'on-hold']}

@@ -6,6 +6,7 @@ import { createRoot } from 'react-dom/client';
 import '@beda.software/emr/dist/services/initialize';
 import 'antd/dist/reset.css';
 import '@beda.software/emr/dist/style.css';
+import './formOverrides.css';
 
 // You can copy dashboard into your project workspace and adjust appearance and widgets.
 // Use https://github.com/beda-software/fhir-emr/blob/master/src/dashboard.config.ts as example;

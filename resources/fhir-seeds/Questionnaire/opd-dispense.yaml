@@ -44,6 +44,10 @@ item:
         itemPopulationContext:
           language: text/fhirpath
           expression: "%openPrescriptions.entry.resource.where(resourceType='MedicationRequest')"
+        variable:
+          - name: isAddedRow
+            language: text/fhirpath
+            expression: "item.where(linkId='prescription-id').answer.exists().not()"
         item:
           - linkId: prescription-id
             type: string
@@ -60,6 +64,9 @@ item:
             initialExpression:
               language: text/fhirpath
               expression: "medicationCodeableConcept.coding.first().display"
+            enableWhenExpression:
+              language: text/fhirpath
+              expression: "%isAddedRow.not()"
           - linkId: prescribed-dosage
             type: string
             text: Dosage prescribed
@@ -67,6 +74,9 @@ item:
             initialExpression:
               language: text/fhirpath
               expression: "dosageInstruction.first().text"
+            enableWhenExpression:
+              language: text/fhirpath
+              expression: "%isAddedRow.not()"
           - linkId: prescribed-duration
             type: string
             text: Duration
@@ -74,6 +84,22 @@ item:
             initialExpression:
               language: text/fhirpath
               expression: "iif(dispenseRequest.expectedSupplyDuration.value.exists(), dispenseRequest.expectedSupplyDuration.value.toString() + ' days', '')"
+            enableWhenExpression:
+              language: text/fhirpath
+              expression: "%isAddedRow.not()"
+          - linkId: extra-medication
+            type: choice
+            text: Medicine to add
+            answerValueSet: https://emr.nawi.ke/fhir/ValueSet/opd-medication
+            enableWhenExpression:
+              language: text/fhirpath
+              expression: "%isAddedRow"
+          - linkId: extra-dosage
+            type: string
+            text: Dosage instructions
+            enableWhenExpression:
+              language: text/fhirpath
+              expression: "%isAddedRow"
           - linkId: dispense-quantity
             type: integer
             text: Quantity dispensed

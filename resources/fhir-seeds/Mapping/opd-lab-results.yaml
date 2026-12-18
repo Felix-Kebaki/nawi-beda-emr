@@ -9,31 +9,24 @@ body:
     - recordedAt: "{{ %QuestionnaireResponse.authored }}"
     - visitKey: "{{ %Encounter.identifier.where(system = 'https://emr.nawi.ke/fhir/sid/opd-visit').value.first() }}"
     - conclusion: "{{ %QuestionnaireResponse.repeat(item).where(linkId='conclusion').answer.valueString.first() }}"
-    # Rows with a result.
-    - answeredRows: "{[ %QuestionnaireResponse.repeat(item).where(linkId='result').where(item.where(linkId='result-value').answer.exists()) ]}"
-    # One entry per distinct specimen type among the answered tests. Tests with no type chosen
-    # share an 'unspecified' specimen.
+    # Rows of requested tests with a result. A row with no order id was added by hand and is ignored.
+    - answeredRows: "{[ %QuestionnaireResponse.repeat(item).where(linkId='result').where(item.where(linkId='order-id').answer.exists() and item.where(linkId='result-value').answer.exists()) ]}"
     - specCodes: "{[ %answeredRows.select(iif(item.where(linkId='specimen-type').answer.exists(), item.where(linkId='specimen-type').answer.valueCoding.code.first(), 'unspecified')).distinct() ]}"
-    # Results saved by earlier submissions of this form (hidden rows).
     - existingRows: "{[ %QuestionnaireResponse.repeat(item).where(linkId='existing-result') ]}"
-    # Tests open when the form loaded, tests still on screen at Submit, and the difference
-    # (the tests the technician removed).
+    # Every test that was open when the form loaded. Removing a row does not change this, so a
+    # removed test still counts as unfinished and keeps the task open.
     - snapshotIds: "{[ %QuestionnaireResponse.repeat(item).where(linkId='order-snapshot').item.where(linkId='snapshot-order-id').answer.valueString ]}"
-    - presentIds: "{[ %QuestionnaireResponse.repeat(item).where(linkId='result').item.where(linkId='order-id').answer.valueString ]}"
-    - removedIds: "{[ %snapshotIds.where(($this in %presentIds).not()) ]}"
-    - ordersTotal: "{{ %presentIds.count() }}"
-    # Rows the technician cancelled or postponed without entering a result.
-    - cancelledRows: "{[ %QuestionnaireResponse.repeat(item).where(linkId='result').where(item.where(linkId='test-action' or linkId='test-action-held').answer.valueCoding.code = 'cancel' and item.where(linkId='result-value').answer.exists().not()) ]}"
-    - postponedRows: "{[ %QuestionnaireResponse.repeat(item).where(linkId='result').where(item.where(linkId='test-action').answer.valueCoding.code = 'postpone' and item.where(linkId='result-value').answer.exists().not()) ]}"
+    - ordersTotal: "{{ %snapshotIds.count() }}"
+    - cancelledRows: "{[ %QuestionnaireResponse.repeat(item).where(linkId='result').where(item.where(linkId='order-id').answer.exists() and item.where(linkId='test-action' or linkId='test-action-held').answer.valueCoding.code = 'cancel' and item.where(linkId='result-value').answer.exists().not()) ]}"
+    - postponedRows: "{[ %QuestionnaireResponse.repeat(item).where(linkId='result').where(item.where(linkId='order-id').answer.exists() and item.where(linkId='test-action').answer.valueCoding.code = 'postpone' and item.where(linkId='result-value').answer.exists().not()) ]}"
     - resolvedCount: "{{ %answeredRows.count() + %cancelledRows.count() }}"
     - anyResolved: "{{ %resolvedCount > 0 }}"
     - allDone: "{{ %resolvedCount >= %ordersTotal }}"
-    # Tests still open (no result, not cancelled), and those of them that are postponed:
-    # postponed now, or already on hold from an earlier submission.
     - openRows: "{[ %QuestionnaireResponse.repeat(item).where(linkId='result').where(item.where(linkId='order-id').answer.exists() and item.where(linkId='result-value').answer.exists().not() and item.where(linkId='test-action' or linkId='test-action-held').answer.valueCoding.code.where($this = 'cancel').exists().not()) ]}"
     - heldRows: "{[ %openRows.where(item.where(linkId='test-action').answer.valueCoding.code.where($this = 'postpone').exists() or item.where(linkId='order-held').answer.valueBoolean = true) ]}"
-    - onlyPostponedLeft: "{{ %heldRows.count() > 0 and %heldRows.count() = %openRows.count() }}"
-    - removedRows: "{[ %QuestionnaireResponse.repeat(item).where(linkId='order-snapshot').where(item.where(linkId='snapshot-order-id').answer.valueString in %removedIds) ]}"
+    # Parked only when every test still unfinished is postponed. A removed row is unfinished
+    # and not postponed, so it keeps the task ready.
+    - onlyPostponedLeft: "{{ %heldRows.count() > 0 and %heldRows.count() = (%ordersTotal - %resolvedCount) }}"
   resourceType: Bundle
   type: transaction
   entry:
@@ -218,24 +211,6 @@ body:
                     valueAnnotation:
                       time: "{{ %recordedAt }}"
                       text: "{{ 'Postponed' & iif(%reason.exists(), ': ' & %reason, '') }}"
-                    
-    # Tests the technician removed from the form are cancelled.
-    - "{% for index, removedId in %removedIds %}":
-        "{% if %removedId.exists() %}":
-          request:
-            method: PATCH
-            url: "{{ 'ServiceRequest/' + %removedId }}"
-          resource:
-            resourceType: Parameters
-            parameter:
-              - name: operation
-                part:
-                  - name: type
-                    valueCode: replace
-                  - name: path
-                    valueString: ServiceRequest.status
-                  - name: value
-                    valueCode: revoked
 
     # Audit record for each cancelled test, with the reason.
     - "{% for index, row in %cancelledRows %}":
@@ -275,41 +250,6 @@ body:
             performer:
               - reference: "{{ %authorReference }}"
             conclusion: "{{ 'Test cancelled' & iif(%reason.exists(), ': ' & %reason, '') }}"
-
-    # Audit record for each test removed by deleting its row (no reason can be captured).
-    - "{% for index, row in %removedRows %}":
-        "{% assign %}":
-          - orderId: "{{ %row.item.where(linkId='snapshot-order-id').answer.valueString.first() }}"
-          - orderName: "{{ %row.item.where(linkId='snapshot-order-name').answer.valueString.first() }}"
-        "{% if %orderId.exists() %}":
-          request:
-            url: /DiagnosticReport
-            method: POST
-            ifNoneExist: "identifier=https://emr.nawi.ke/fhir/sid/opd-lab-cancelled|{{ %visitKey }}-{{ %orderId }}"
-          resource:
-            resourceType: DiagnosticReport
-            identifier:
-              - system: https://emr.nawi.ke/fhir/sid/opd-lab-cancelled
-                value: "{{ %visitKey }}-{{ %orderId }}"
-            status: cancelled
-            category:
-              - coding:
-                  - system: http://terminology.hl7.org/CodeSystem/v2-0074
-                    code: LAB
-                    display: Laboratory
-            code:
-              text: "{{ %orderName }}"
-            basedOn:
-              - reference: "{{ 'ServiceRequest/' + %orderId }}"
-            subject:
-              reference: "{{ %patientReference }}"
-            encounter:
-              reference: "{{ %encounterReference }}"
-            effectiveDateTime: "{{ %recordedAt }}"
-            issued: "{{ %recordedAt }}"
-            performer:
-              - reference: "{{ %authorReference }}"
-            conclusion: Test removed from the lab form. No reason was recorded.
 
     - "{% if %allDone %}":
         request:
@@ -372,7 +312,6 @@ body:
           authoredOn: "{{ %recordedAt }}"
           requester:
             reference: "{{ %authorReference }}"
-            
             
     - "{% if %onlyPostponedLeft %}":
         request:
